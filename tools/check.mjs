@@ -6,7 +6,8 @@ const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const required = [
   'src/domain.mjs', 'src/integration-boundary.mjs', 'src/workflows.mjs', 'src/read-only-preflight.mjs', 'test/domain.test.mjs',
   'test/integration-boundary.test.mjs', 'test/workflows.test.mjs', 'test/read-only-preflight.test.mjs', 'contracts/ConfidentialReceivablesEscrow.sol',
-  'contracts/ZamaConfidentialAllocation.sol', 'foundry.toml', 'web/index.html', 'web/styles.css', 'web/app.js'
+  'contracts/ZamaConfidentialAllocation.sol', 'contracts/VaelcorReceivablesEscrow.sol', 'contracts/test/VaelcorReceivablesEscrow.t.sol',
+  'foundry.toml', 'web/index.html', 'web/styles.css', 'web/app.js'
 ];
 for (const file of required) await readFile(resolve(root, file));
 const source = await readFile(resolve(root, 'src/domain.mjs'), 'utf8');
