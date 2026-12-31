@@ -3,7 +3,12 @@ pragma solidity 0.8.30;
 
 import {FHE, ebool, euint64, euint128, externalEuint64, externalEuint128} from "@fhevm/solidity/lib/FHE.sol";
 import {ZamaBscConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
-import {ITokenProbe} from "./ReceiptProbe.sol";
+
+/// @dev ERC-7984 confidential transfer surface used for standalone withdrawals.
+/// The token itself remains the only source of authenticated receipt callbacks.
+interface IERC7984ConfidentialTransfer {
+    function confidentialTransfer(address to, euint64 amount) external returns (euint64);
+}
 
 /// @notice Confidential receivables financing with authenticated ERC-7984 receipts.
 /// @dev All financial quantities remain encrypted. The token-supplied `actual` handle
@@ -39,11 +44,13 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
     euint64 public repaymentRefund;
     ebool public settlementEligible;
     ebool private debtorIdentityMatched;
+    ebool private invoiceTermsValid;
     bool public enrolled;
     bool public debtorAuthenticationPrepared;
     bool public repaymentPrepared;
     bool public repaymentProcessed;
     bool public financingStarted;
+    uint256 public pendingOfferCount;
     bool private entered;
 
     mapping(address => bool) public registeredFinancier;
@@ -70,6 +77,7 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         repaymentRefund = FHE.asEuint64(0);
         settlementEligible = FHE.asEbool(false);
         debtorIdentityMatched = FHE.asEbool(false);
+        invoiceTermsValid = FHE.asEbool(false);
         _allowSupplierState();
         FHE.allow(repaymentRefund, debtor);
         FHE.allow(settlementEligible, debtor);
@@ -101,6 +109,11 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         FHE.allowThis(identityLo);
         FHE.allowThis(invoiceFace);
         FHE.allowThis(remainingCapacity);
+        invoiceTermsValid = FHE.and(
+            FHE.gt(invoiceFace, FHE.asEuint64(0)),
+            FHE.and(FHE.gt(remainingCapacity, FHE.asEuint64(0)), FHE.le(remainingCapacity, invoiceFace))
+        );
+        FHE.allowThis(invoiceTermsValid);
         FHE.allow(invoiceFace, supplier);
         FHE.allow(remainingCapacity, supplier);
     }
@@ -139,6 +152,7 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         }
         Offer storage offer = offers[msg.sender];
         if (offer.prepared && !offer.processed) revert Phase();
+        if (!offer.prepared || offer.processed) pendingOfferCount += 1;
         offer.prepared = true;
         offer.processed = false;
         offer.face = FHE.fromExternal(face, faceProof);
@@ -150,7 +164,10 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
     }
 
     function prepareRepayment() external {
-        if (msg.sender != debtor || !enrolled || repaymentPrepared || !hasFinancingActivity()) revert Phase();
+        if (msg.sender != debtor || !enrolled || repaymentPrepared || !hasFinancingActivity() || pendingOfferCount != 0)
+        {
+            revert Phase();
+        }
         repaymentPrepared = true;
     }
 
@@ -176,11 +193,13 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         if (!registeredFinancier[financier]) revert Unauthorized();
         Offer storage offer = offers[financier];
         if (!offer.prepared || offer.processed) revert Replay();
+        if (pendingOfferCount == 0) revert Replay();
+        pendingOfferCount -= 1;
         offer.processed = true;
         financingStarted = true;
         euint64 zero = FHE.asEuint64(0);
         ebool valid = FHE.and(
-            FHE.and(offer.identityMatched, debtorIdentityMatched),
+            FHE.and(FHE.and(offer.identityMatched, debtorIdentityMatched), invoiceTermsValid),
             FHE.and(
                 FHE.gt(offer.face, zero),
                 FHE.and(
@@ -209,13 +228,14 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
     }
 
     function _receiveRepayment(address from, euint64 actual) private {
-        if (from != debtor || !repaymentPrepared || repaymentProcessed) revert Replay();
+        if (from != debtor || !repaymentPrepared) revert Replay();
         repaymentProcessed = true;
         ebool exact = FHE.and(FHE.eq(actual, invoiceFace), debtorIdentityMatched);
+        ebool firstExactSettlement = FHE.and(FHE.not(settlementEligible), exact);
         euint64 zero = FHE.asEuint64(0);
-        repaymentRefund = FHE.add(repaymentRefund, FHE.select(exact, zero, actual));
-        supplierResidual = FHE.select(exact, FHE.sub(invoiceFace, fundedFace), zero);
-        settlementEligible = exact;
+        repaymentRefund = FHE.add(repaymentRefund, FHE.select(firstExactSettlement, zero, actual));
+        supplierResidual = FHE.select(firstExactSettlement, FHE.sub(invoiceFace, fundedFace), supplierResidual);
+        settlementEligible = FHE.or(settlementEligible, exact);
         FHE.allowThis(settlementEligible);
         _allowUpdatedState();
         FHE.allow(repaymentRefund, debtor);
@@ -227,7 +247,7 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         if (!registeredFinancier[financier]) revert Unauthorized();
         euint64 liability = financingRefund[financier];
         FHE.allowTransient(liability, token);
-        euint64 actual = ITokenProbe(token).confidentialTransfer(financier, liability);
+        euint64 actual = IERC7984ConfidentialTransfer(token).confidentialTransfer(financier, liability);
         financingRefund[financier] = FHE.sub(liability, actual);
         FHE.allowThis(financingRefund[financier]);
         FHE.allow(financingRefund[financier], financier);
@@ -236,7 +256,7 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
     function withdrawFinancingProceeds() external nonReentrant {
         if (msg.sender != supplier) revert Unauthorized();
         FHE.allowTransient(financingProceeds, token);
-        euint64 actual = ITokenProbe(token).confidentialTransfer(supplier, financingProceeds);
+        euint64 actual = IERC7984ConfidentialTransfer(token).confidentialTransfer(supplier, financingProceeds);
         financingProceeds = FHE.sub(financingProceeds, actual);
         FHE.allowThis(financingProceeds);
         FHE.allow(financingProceeds, supplier);
@@ -245,7 +265,7 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
     function withdrawRepaymentRefund() external nonReentrant {
         if (msg.sender != debtor) revert Unauthorized();
         FHE.allowTransient(repaymentRefund, token);
-        euint64 actual = ITokenProbe(token).confidentialTransfer(debtor, repaymentRefund);
+        euint64 actual = IERC7984ConfidentialTransfer(token).confidentialTransfer(debtor, repaymentRefund);
         repaymentRefund = FHE.sub(repaymentRefund, actual);
         FHE.allowThis(repaymentRefund);
         FHE.allow(repaymentRefund, debtor);
@@ -258,7 +278,7 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         FHE.allowThis(payableAmount);
         FHE.allow(payableAmount, financier);
         FHE.allowTransient(payableAmount, token);
-        euint64 actual = ITokenProbe(token).confidentialTransfer(financier, payableAmount);
+        euint64 actual = IERC7984ConfidentialTransfer(token).confidentialTransfer(financier, payableAmount);
         acceptedFace[financier] = FHE.sub(acceptedFace[financier], actual);
         FHE.allowThis(acceptedFace[financier]);
         FHE.allow(acceptedFace[financier], financier);
@@ -270,7 +290,7 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         FHE.allowThis(payableAmount);
         FHE.allow(payableAmount, supplier);
         FHE.allowTransient(payableAmount, token);
-        euint64 actual = ITokenProbe(token).confidentialTransfer(supplier, payableAmount);
+        euint64 actual = IERC7984ConfidentialTransfer(token).confidentialTransfer(supplier, payableAmount);
         supplierResidual = FHE.sub(supplierResidual, actual);
         FHE.allowThis(supplierResidual);
         FHE.allow(supplierResidual, supplier);

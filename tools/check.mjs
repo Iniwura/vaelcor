@@ -7,6 +7,7 @@ const required = [
   'src/domain.mjs', 'src/integration-boundary.mjs', 'src/workflows.mjs', 'src/read-only-preflight.mjs', 'test/domain.test.mjs',
   'test/integration-boundary.test.mjs', 'test/workflows.test.mjs', 'test/read-only-preflight.test.mjs', 'contracts/ConfidentialReceivablesEscrow.sol',
   'contracts/ZamaConfidentialAllocation.sol', 'contracts/VaelcorReceivablesEscrow.sol', 'contracts/test/VaelcorReceivablesEscrow.t.sol',
+  'contracts/test/VaelcorReceivablesEscrowInvariant.t.sol',
   'foundry.toml', 'web/index.html', 'web/styles.css', 'web/app.js'
 ];
 for (const file of required) await readFile(resolve(root, file));

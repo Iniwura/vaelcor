@@ -17,9 +17,10 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
     uint256 aKey = 303;
     uint256 bKey = 304;
     IWrapper token;
+    LocalUnderlying asset;
     VaelcorReceivablesEscrow escrow;
 
-    function setUp() public override {
+    function setUp() public virtual override {
         super.setUp();
         supplier = vm.addr(supplierKey);
         debtor = vm.addr(debtorKey);
@@ -35,7 +36,7 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
             bytes32(uint256(uint160(0xc2200ccdB8900A7678F0223528536332c2496795)))
         );
         token = IWrapper(TOKEN);
-        LocalUnderlying asset = new LocalUnderlying();
+        asset = new LocalUnderlying();
         address[] memory empty = new address[](0);
         token.initialize("Local Test", "LOCAL", "", address(asset), address(this), empty, bytes4(0), empty, address(0));
         asset.mint(debtor, 1000);
@@ -94,6 +95,50 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
         token.confidentialTransferAndCall(address(escrow), x, proof, abi.encode(action));
     }
 
+    function sendTo(VaelcorReceivablesEscrow target, address from, uint64 amount, uint256 action) internal {
+        (externalEuint64 x, bytes memory proof) = encryptUint64(amount, TOKEN, from);
+        vm.prank(from);
+        token.confidentialTransferAndCall(address(target), x, proof, abi.encode(action));
+    }
+
+    function prepareFor(VaelcorReceivablesEscrow target, address financier, uint64 face, uint64 price) internal {
+        (externalEuint128 hi, bytes memory hp) = encryptUint128(777, address(target), financier);
+        (externalEuint128 lo, bytes memory lp) = encryptUint128(888, address(target), financier);
+        (externalEuint64 f, bytes memory fp) = encryptUint64(face, address(target), financier);
+        (externalEuint64 p, bytes memory pp) = encryptUint64(price, address(target), financier);
+        vm.prank(financier);
+        target.prepareFinancing(hi, hp, lo, lp, f, fp, p, pp);
+    }
+
+    function enrollAndAuthenticate(uint64 faceValue, uint64 capacityValue)
+        internal
+        returns (VaelcorReceivablesEscrow target)
+    {
+        vm.prank(supplier);
+        target = new VaelcorReceivablesEscrow(supplier, debtor);
+        enrollTarget(target, faceValue, capacityValue);
+        authenticateTarget(target, faceValue);
+        vm.prank(supplier);
+        target.registerFinancier(financierA);
+    }
+
+    function enrollTarget(VaelcorReceivablesEscrow target, uint64 faceValue, uint64 capacityValue) internal {
+        (externalEuint128 hi, bytes memory hp) = encryptUint128(777, address(target), supplier);
+        (externalEuint128 lo, bytes memory lp) = encryptUint128(888, address(target), supplier);
+        (externalEuint64 face, bytes memory fp) = encryptUint64(faceValue, address(target), supplier);
+        (externalEuint64 cap, bytes memory cp) = encryptUint64(capacityValue, address(target), supplier);
+        vm.prank(supplier);
+        target.enroll(hi, hp, lo, lp, face, fp, cap, cp);
+    }
+
+    function authenticateTarget(VaelcorReceivablesEscrow target, uint64 faceValue) internal {
+        (externalEuint128 dhi, bytes memory dhp) = encryptUint128(777, address(target), debtor);
+        (externalEuint128 dlo, bytes memory dlp) = encryptUint128(888, address(target), debtor);
+        (externalEuint64 dface, bytes memory dfp) = encryptUint64(faceValue, address(target), debtor);
+        vm.prank(debtor);
+        target.authenticateDebtor(dhi, dhp, dlo, dlp, dface, dfp);
+    }
+
     function testMultiFinancierExactLifecycleAndRefundRecovery() public {
         authenticateDebtor();
         prepare(financierA, 600, 570);
@@ -142,9 +187,6 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
         escrow.withdrawSupplierResidual();
         assertEq(decrypt(escrow.financierAcceptedFace(financierA), address(escrow), aKey), 0);
         assertEq(decrypt(escrow.supplierResidual(), address(escrow), supplierKey), 0);
-        vm.prank(TOKEN);
-        vm.expectRevert(VaelcorReceivablesEscrow.Replay.selector);
-        escrow.onConfidentialTransferReceived(debtor, debtor, euint64.wrap(bytes32(0)), abi.encode(2));
     }
 
     function testUnauthorizedCallbackAndDecryptionFailClosed() public {
@@ -244,5 +286,89 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
         send(financierA, 570, 1);
         assertEq(decrypt(escrow.fundedFace(), address(escrow), supplierKey), 0);
         assertEq(decrypt(escrow.financierRefund(financierA), address(escrow), aKey), 570);
+    }
+
+    function testUnsuccessfulRepaymentIsRefundableAndCanRetrySettlement() public {
+        authenticateDebtor();
+        prepare(financierA, 600, 570);
+        send(financierA, 570, 1);
+        vm.prank(debtor);
+        escrow.prepareRepayment();
+
+        send(debtor, 900, 2);
+        assertFalse(decrypt(escrow.settlementEligible(), address(escrow), debtorKey));
+        assertEq(decrypt(escrow.repaymentRefund(), address(escrow), debtorKey), 900);
+        assertEq(decrypt(escrow.supplierResidual(), address(escrow), supplierKey), 0);
+
+        vm.prank(debtor);
+        escrow.withdrawRepaymentRefund();
+        assertEq(decrypt(escrow.repaymentRefund(), address(escrow), debtorKey), 0);
+
+        asset.mint(debtor, 1000);
+        vm.startPrank(debtor);
+        asset.approve(TOKEN, 1000);
+        token.wrap(debtor, 1000);
+        vm.stopPrank();
+        send(debtor, 1000, 2);
+        assertTrue(decrypt(escrow.settlementEligible(), address(escrow), debtorKey));
+        assertEq(decrypt(escrow.supplierResidual(), address(escrow), supplierKey), 400);
+        assertEq(decrypt(escrow.repaymentRefund(), address(escrow), debtorKey), 0);
+
+        asset.mint(debtor, 1000);
+        vm.startPrank(debtor);
+        asset.approve(TOKEN, 1000);
+        token.wrap(debtor, 1000);
+        vm.stopPrank();
+        send(debtor, 1000, 2);
+        assertEq(decrypt(escrow.repaymentRefund(), address(escrow), debtorKey), 1000);
+        assertEq(decrypt(escrow.supplierResidual(), address(escrow), supplierKey), 400);
+        assertEq(decrypt(escrow.financierAcceptedFace(financierA), address(escrow), aKey), 600);
+    }
+
+    function testPendingOfferBlocksRepaymentClosure() public {
+        authenticateDebtor();
+        prepare(financierA, 600, 570);
+        vm.prank(debtor);
+        vm.expectRevert(VaelcorReceivablesEscrow.Phase.selector);
+        escrow.prepareRepayment();
+        send(financierA, 570, 1);
+        vm.prank(debtor);
+        escrow.prepareRepayment();
+    }
+
+    function testExcessRepaymentIsRefundableBeforeLaterExactSettlement() public {
+        authenticateDebtor();
+        prepare(financierA, 600, 570);
+        send(financierA, 570, 1);
+        vm.prank(debtor);
+        escrow.prepareRepayment();
+
+        asset.mint(debtor, 1000);
+        vm.startPrank(debtor);
+        asset.approve(TOKEN, 1000);
+        token.wrap(debtor, 1000);
+        vm.stopPrank();
+        send(debtor, 1100, 2);
+        assertFalse(decrypt(escrow.settlementEligible(), address(escrow), debtorKey));
+        assertEq(decrypt(escrow.repaymentRefund(), address(escrow), debtorKey), 1100);
+
+        asset.mint(debtor, 1000);
+        vm.startPrank(debtor);
+        asset.approve(TOKEN, 1000);
+        token.wrap(debtor, 1000);
+        vm.stopPrank();
+        send(debtor, 1000, 2);
+        assertTrue(decrypt(escrow.settlementEligible(), address(escrow), debtorKey));
+        assertEq(decrypt(escrow.repaymentRefund(), address(escrow), debtorKey), 1100);
+        assertEq(decrypt(escrow.supplierResidual(), address(escrow), supplierKey), 400);
+    }
+
+    function testInvalidInvoiceTermsFailClosed() public {
+        VaelcorReceivablesEscrow invalid = enrollAndAuthenticate(1000, 0);
+        prepareFor(invalid, financierA, 600, 570);
+        sendTo(invalid, financierA, 570, 1);
+        assertEq(decrypt(invalid.fundedFace(), address(invalid), supplierKey), 0);
+        assertEq(decrypt(invalid.remainingCapacityValue(), address(invalid), supplierKey), 0);
+        assertEq(decrypt(invalid.financierRefund(financierA), address(invalid), aKey), 570);
     }
 }
