@@ -1,0 +1,21 @@
+{
+  "name": "private-capital-settlement-product",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.0.0" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node tools/check.mjs && node tools/check-zama.mjs",
+    "forge:build": "forge build",
+    "forge:test": "forge test -vv"
+  },
+  "dependencies": {
+    "@fhevm/forge": "0.14.2",
+    "@fhevm/solidity": "0.14.9",
+    "@foundry-rs/forge-linux-amd64": "1.7.1",
+    "@zama-fhe/sdk": "3.10.0",
+    "encrypted-types": "0.0.4",
+    "ethers": "6.18.0"
+  }
+}
