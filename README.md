@@ -5,7 +5,9 @@ The G3 web workspace uses synthetic data and local workflow state. Open `web/` t
 
 ## Local verification
 
-Use Node 24 in WSL or Linux. Run `npm ci`, `npm test` and `npm run check`. Restore the existing forge-std v1.11.0 fixture dependency at `node_modules/forge-std` and run `npm run forge:test` with the pinned Forge 1.7.1 binary. Token runtime fixtures are retained for Foundry tests. The cleartext escrow and receipt probes are regression references.
+Use Node 24 in WSL or Linux. Run `npm ci`, `npm test` and `npm run check`. Restore forge-std v1.11.0 at `node_modules/forge-std`, then run `node_modules/@foundry-rs/forge-linux-amd64/bin/forge test --offline -vv`. Token runtime fixtures are retained for Foundry tests. The cleartext escrow and receipt probes are regression references.
+
+Migration commit `da7ff85` passed 13 Node tests and 34 Foundry tests, including all five dedicated settlement tests, under WSL with Node 24.18.0 and Solidity 0.8.30. Verification used the retained local dependencies after the fresh installation stalled.
 
 ## Release blockers
 
