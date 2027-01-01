@@ -30,6 +30,7 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         euint64 face;
         euint64 price;
         ebool identityMatched;
+        uint256 generation;
         bool prepared;
         bool processed;
     }
@@ -157,6 +158,7 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         Offer storage offer = offers[msg.sender];
         if (offer.prepared && !offer.processed) revert Phase();
         if (!offer.prepared || offer.processed) pendingOfferCount += 1;
+        offer.generation += 1;
         offer.prepared = true;
         offer.processed = false;
         offer.face = FHE.fromExternal(face, faceProof);
@@ -204,9 +206,10 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         returns (ebool accepted)
     {
         if (msg.sender != token || operator != from) revert Unauthorized();
-        uint256 action = abi.decode(data, (uint256));
+        if (data.length != 64) revert Replay();
+        (uint256 action, uint256 generation) = abi.decode(data, (uint256, uint256));
         if (action == 1) {
-            _receiveFinancing(from, actual);
+            _receiveFinancing(from, actual, generation);
         } else if (action == 2) {
             _receiveRepayment(from, actual);
         } else {
@@ -216,11 +219,11 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         FHE.allowTransient(accepted, token);
     }
 
-    function _receiveFinancing(address financier, euint64 actual) private {
+    function _receiveFinancing(address financier, euint64 actual, uint256 generation) private {
         if (!registeredFinancier[financier]) revert Unauthorized();
         if (financingClosed) revert Phase();
         Offer storage offer = offers[financier];
-        if (!offer.prepared || offer.processed) revert Replay();
+        if (!offer.prepared || offer.processed || offer.generation != generation) revert Replay();
         if (pendingOfferCount == 0) revert Replay();
         pendingOfferCount -= 1;
         offer.processed = true;
@@ -330,6 +333,10 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
 
     function financierRefund(address financier) external view returns (euint64) {
         return financingRefund[financier];
+    }
+
+    function financingOfferGeneration(address financier) external view returns (uint256) {
+        return offers[financier].generation;
     }
 
     function remainingCapacityValue() external view returns (euint64) {

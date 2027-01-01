@@ -91,14 +91,16 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
 
     function send(address from, uint64 amount, uint256 action) internal {
         (externalEuint64 x, bytes memory proof) = encryptUint64(amount, TOKEN, from);
+        uint256 generation = action == 1 ? escrow.financingOfferGeneration(from) : 0;
         vm.prank(from);
-        token.confidentialTransferAndCall(address(escrow), x, proof, abi.encode(action));
+        token.confidentialTransferAndCall(address(escrow), x, proof, abi.encode(action, generation));
     }
 
     function sendTo(VaelcorReceivablesEscrow target, address from, uint64 amount, uint256 action) internal {
         (externalEuint64 x, bytes memory proof) = encryptUint64(amount, TOKEN, from);
+        uint256 generation = action == 1 ? target.financingOfferGeneration(from) : 0;
         vm.prank(from);
-        token.confidentialTransferAndCall(address(target), x, proof, abi.encode(action));
+        token.confidentialTransferAndCall(address(target), x, proof, abi.encode(action, generation));
     }
 
     function closeFinancing() internal {
@@ -255,9 +257,62 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
             )
         );
         this.decryptAsDebtor(funded);
+        uint256 generation = escrow.financingOfferGeneration(financierA);
         vm.prank(TOKEN);
         vm.expectRevert(VaelcorReceivablesEscrow.Replay.selector);
-        escrow.onConfidentialTransferReceived(financierA, financierA, euint64.wrap(bytes32(0)), abi.encode(1));
+        escrow.onConfidentialTransferReceived(
+            financierA, financierA, euint64.wrap(bytes32(0)), abi.encode(uint256(1), generation)
+        );
+    }
+
+    function testOfferGenerationRejectsCancelledStaleCallbackAndAcceptsReplacement() public {
+        authenticateDebtor();
+        prepare(financierB, 500, 475);
+        uint256 cancelledGeneration = escrow.financingOfferGeneration(financierB);
+
+        vm.prank(supplier);
+        escrow.cancelFinancingOffer(financierB);
+
+        prepare(financierB, 300, 285);
+        uint256 replacementGeneration = escrow.financingOfferGeneration(financierB);
+        assertEq(replacementGeneration, cancelledGeneration + 1);
+
+        vm.prank(TOKEN);
+        vm.expectRevert(VaelcorReceivablesEscrow.Replay.selector);
+        escrow.onConfidentialTransferReceived(
+            financierB, financierB, euint64.wrap(bytes32(0)), abi.encode(uint256(1), cancelledGeneration)
+        );
+
+        send(financierB, 285, 1);
+        assertEq(decrypt(escrow.fundedFace(), address(escrow), supplierKey), 300);
+        assertEq(decrypt(escrow.financingProceeds(), address(escrow), supplierKey), 285);
+    }
+
+    function testOfferGenerationRejectsProcessedDuplicateAndOldReplacementCallback() public {
+        authenticateDebtor();
+        prepare(financierA, 600, 570);
+        uint256 firstGeneration = escrow.financingOfferGeneration(financierA);
+        send(financierA, 570, 1);
+
+        vm.prank(TOKEN);
+        vm.expectRevert(VaelcorReceivablesEscrow.Replay.selector);
+        escrow.onConfidentialTransferReceived(
+            financierA, financierA, euint64.wrap(bytes32(0)), abi.encode(uint256(1), firstGeneration)
+        );
+
+        prepare(financierA, 300, 285);
+        uint256 replacementGeneration = escrow.financingOfferGeneration(financierA);
+        assertEq(replacementGeneration, firstGeneration + 1);
+
+        vm.prank(TOKEN);
+        vm.expectRevert(VaelcorReceivablesEscrow.Replay.selector);
+        escrow.onConfidentialTransferReceived(
+            financierA, financierA, euint64.wrap(bytes32(0)), abi.encode(uint256(1), firstGeneration)
+        );
+
+        send(financierA, 285, 1);
+        assertEq(decrypt(escrow.fundedFace(), address(escrow), supplierKey), 900);
+        assertEq(decrypt(escrow.financingProceeds(), address(escrow), supplierKey), 855);
     }
 
     function decryptAsFinancier(euint64 handle) external returns (uint64) {
@@ -364,9 +419,12 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
         assertEq(decrypt(escrow.remainingCapacityValue(), address(escrow), supplierKey), 400);
         assertEq(decrypt(escrow.financierRefund(financierB), address(escrow), bKey), 475);
 
+        uint256 generation = escrow.financingOfferGeneration(financierB);
         vm.prank(TOKEN);
         vm.expectRevert(VaelcorReceivablesEscrow.Replay.selector);
-        escrow.onConfidentialTransferReceived(financierB, financierB, euint64.wrap(bytes32(0)), abi.encode(1));
+        escrow.onConfidentialTransferReceived(
+            financierB, financierB, euint64.wrap(bytes32(0)), abi.encode(uint256(1), generation)
+        );
 
         closeFinancing();
         vm.prank(debtor);
@@ -476,8 +534,11 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
         vm.expectRevert(VaelcorReceivablesEscrow.Unauthorized.selector);
         escrow.prepareFinancing(hi, hp, lo, lp, face, fp, price, pp);
 
+        uint256 generation = escrow.financingOfferGeneration(financierA);
         vm.prank(TOKEN);
         vm.expectRevert(VaelcorReceivablesEscrow.Phase.selector);
-        escrow.onConfidentialTransferReceived(financierA, financierA, euint64.wrap(bytes32(0)), abi.encode(1));
+        escrow.onConfidentialTransferReceived(
+            financierA, financierA, euint64.wrap(bytes32(0)), abi.encode(uint256(1), generation)
+        );
     }
 }

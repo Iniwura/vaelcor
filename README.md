@@ -4,9 +4,9 @@ Confidential receivables financing powered by Zama FHE and BNB Chain.
 
 ## Current milestone: smart-contract layer
 
-`contracts/VaelcorReceivablesEscrow.sol` is the current un-deployed product candidate. It uses the pinned official FHEVM Solidity and Foundry libraries, authenticated ERC-7984 callback receipts, encrypted supplier/debtor invoice authentication, multi-financier capacity accounting, exact-price validation, an explicit supplier financing-close boundary, recoverable refunds, funded-claim-gated exact-repayment settlement, beneficiary-specific withdrawals and fail-closed replay/ACL guards.
+`contracts/VaelcorReceivablesEscrow.sol` is the current un-deployed product candidate. It uses the pinned official FHEVM Solidity and Foundry libraries, authenticated ERC-7984 callback receipts with monotonic per-financier offer-generation binding, encrypted supplier/debtor invoice authentication, multi-financier capacity accounting, exact-price validation, an explicit supplier financing-close boundary, recoverable refunds, funded-claim-gated exact-repayment settlement, beneficiary-specific withdrawals and fail-closed replay/ACL guards.
 
-The prior `web/` workspace is preserved from the migration history, but no frontend work is part of this contract milestone. No contract has been deployed and no transaction, funding or spending operation was initiated.
+The prior `web/` workspace is preserved from the migration history, but no frontend work is part of this contract milestone. No Vaelcor contract has been deployed. Historical test-wallet funding is external evidence and is not part of this source package; no credentials or live-operation capability are included.
 
 ## Local verification
 
@@ -22,7 +22,7 @@ node_modules/@foundry-rs/forge-linux-amd64/bin/forge test --offline
 
 The retained official Zama/Foundry fixtures provide local FHE runtime execution; this is not live BSC or live KMS evidence. The dedicated Vaelcor suite covers the 600/500-rejected/300 financing path, supplier close gating, retry after rejected financing, funded-claim settlement gating, debtor authentication binding, encrypted invoice bounds, pending-offer closure, invalid identity and price refunds, unsuccessful repayment recovery, encrypted conservation, withdrawal recovery, replay protection, ACL isolation, unauthorized decryption and a 256-run capacity fuzz property. A stateful invariant harness drives the ordered economic lifecycle through 8 runs × 8 calls and checks the encrypted accounting model after every call.
 
-Latest local evidence: 63 Foundry tests passed, 14 dedicated Vaelcor tests passed, the stateful invariant passed with 64 calls and zero reverts, 13 Node tests passed, changed-source formatting passed, source integrity passed, the official Zama SDK import passed and `npm audit --omit=dev --audit-level=high` reported zero vulnerabilities under WSL Node `v24.18.0`. GitHub Actions reproduces the same Node 24, pinned dependency, source-integrity, build, formatting, complete Foundry and production-audit checks on `ubuntu-latest`.
+Latest local evidence at the corrected revision: 71 Foundry tests passed, 18 dedicated Vaelcor tests passed, the stateful invariant passed with 64 calls and zero reverts, 13 Node tests passed, changed-source formatting passed, source integrity passed, the official Zama SDK import passed and `npm audit --omit=dev --audit-level=high` reported zero vulnerabilities under WSL Node `v24.18.0`. The focused generation-binding tests cover cancellation, replacement offers, processed duplicates and legitimate current-generation funding. GitHub Actions reproduces the same Node 24, pinned dependency, source-integrity, build, formatting, complete Foundry and production-audit checks on `ubuntu-latest`.
 
 ## Known release blockers
 
