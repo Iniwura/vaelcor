@@ -344,6 +344,44 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
         escrow.prepareRepayment();
     }
 
+    function testSupplierCanCancelAbandonedOfferAndRejectLateFunding() public {
+        authenticateDebtor();
+        prepare(financierA, 600, 570);
+        send(financierA, 570, 1);
+        prepare(financierB, 500, 475);
+        send(financierB, 475, 1);
+        prepare(financierB, 300, 285);
+
+        vm.prank(supplier);
+        vm.expectRevert(VaelcorReceivablesEscrow.Phase.selector);
+        escrow.closeFinancing();
+
+        vm.prank(supplier);
+        escrow.cancelFinancingOffer(financierB);
+        assertEq(escrow.pendingOfferCount(), 0);
+        assertEq(decrypt(escrow.fundedFace(), address(escrow), supplierKey), 600);
+        assertEq(decrypt(escrow.financingProceeds(), address(escrow), supplierKey), 570);
+        assertEq(decrypt(escrow.remainingCapacityValue(), address(escrow), supplierKey), 400);
+        assertEq(decrypt(escrow.financierRefund(financierB), address(escrow), bKey), 475);
+
+        vm.prank(TOKEN);
+        vm.expectRevert(VaelcorReceivablesEscrow.Replay.selector);
+        escrow.onConfidentialTransferReceived(financierB, financierB, euint64.wrap(bytes32(0)), abi.encode(1));
+
+        closeFinancing();
+        vm.prank(debtor);
+        escrow.prepareRepayment();
+    }
+
+    function testOnlySupplierCanCancelPreparedOffer() public {
+        authenticateDebtor();
+        prepare(financierA, 600, 570);
+        vm.prank(financierB);
+        vm.expectRevert(VaelcorReceivablesEscrow.Unauthorized.selector);
+        escrow.cancelFinancingOffer(financierA);
+        assertEq(escrow.pendingOfferCount(), 1);
+    }
+
     function testExcessRepaymentIsRefundableBeforeLaterExactSettlement() public {
         authenticateDebtor();
         prepare(financierA, 600, 570);

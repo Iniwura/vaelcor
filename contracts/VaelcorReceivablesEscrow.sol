@@ -177,6 +177,17 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         financingClosed = true;
     }
 
+    /// @notice Supplier cancels a prepared offer that never received its token callback.
+    /// @dev Cancellation resolves only the offer lifecycle state. It cannot alter funded
+    /// claims or refund liabilities, and the processed flag makes any late callback replay.
+    function cancelFinancingOffer(address financier) external {
+        if (msg.sender != supplier) revert Unauthorized();
+        Offer storage offer = offers[financier];
+        if (financingClosed || !offer.prepared || offer.processed || pendingOfferCount == 0) revert Phase();
+        offer.processed = true;
+        pendingOfferCount -= 1;
+    }
+
     function prepareRepayment() external {
         if (
             msg.sender != debtor || !enrolled || repaymentPrepared || !financingClosed || !hasFinancingActivity()
