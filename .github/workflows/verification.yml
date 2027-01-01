@@ -31,6 +31,9 @@ jobs:
       - name: Verify source integrity and official Zama SDK
         run: npm run check
 
+      - name: Provision pinned Solidity compiler through Foundry SVM
+        run: node_modules/@foundry-rs/forge-linux-amd64/bin/forge build --use 0.8.30
+
       - name: Build Solidity contracts
         run: node_modules/@foundry-rs/forge-linux-amd64/bin/forge build --offline
 
