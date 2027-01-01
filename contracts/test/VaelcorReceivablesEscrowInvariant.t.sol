@@ -7,6 +7,7 @@ interface IVaelcorInvariantHarness {
     function actionFundA() external;
     function actionRejectB() external;
     function actionAcceptB() external;
+    function actionCloseFinancing() external;
     function actionUnsuccessfulRepayment() external;
     function actionSettle() external;
     function actionRepeatRepayment() external;
@@ -29,6 +30,10 @@ contract VaelcorReceivablesEscrowInvariantHandler {
 
     function actionAcceptB() external {
         IVaelcorInvariantHarness(harness).actionAcceptB();
+    }
+
+    function actionCloseFinancing() external {
+        IVaelcorInvariantHarness(harness).actionCloseFinancing();
     }
 
     function actionUnsuccessfulRepayment() external {
@@ -82,25 +87,14 @@ contract VaelcorReceivablesEscrowInvariantTest is VaelcorReceivablesEscrowTest {
     }
 
     function actionUnsuccessfulRepayment() external onlyHandler {
-        if (modelStage != 3) return;
+        if (modelStage != 4) return;
         vm.prank(debtor);
         escrow.prepareRepayment();
         send(debtor, 900, 2);
-        modelStage = 4;
-    }
-
-    function actionSettle() external onlyHandler {
-        if (modelStage != 4) return;
-        asset.mint(debtor, 1000);
-        vm.startPrank(debtor);
-        asset.approve(TOKEN, 1000);
-        token.wrap(debtor, 1000);
-        vm.stopPrank();
-        send(debtor, 1000, 2);
         modelStage = 5;
     }
 
-    function actionRepeatRepayment() external onlyHandler {
+    function actionSettle() external onlyHandler {
         if (modelStage != 5) return;
         asset.mint(debtor, 1000);
         vm.startPrank(debtor);
@@ -109,6 +103,24 @@ contract VaelcorReceivablesEscrowInvariantTest is VaelcorReceivablesEscrowTest {
         vm.stopPrank();
         send(debtor, 1000, 2);
         modelStage = 6;
+    }
+
+    function actionRepeatRepayment() external onlyHandler {
+        if (modelStage != 6) return;
+        asset.mint(debtor, 1000);
+        vm.startPrank(debtor);
+        asset.approve(TOKEN, 1000);
+        token.wrap(debtor, 1000);
+        vm.stopPrank();
+        send(debtor, 1000, 2);
+        modelStage = 7;
+    }
+
+    function actionCloseFinancing() external onlyHandler {
+        if (modelStage != 3) return;
+        vm.prank(supplier);
+        escrow.closeFinancing();
+        modelStage = 4;
     }
 
     function invariantEncryptedAccountingMatchesStatefulModel() public {
@@ -128,12 +140,12 @@ contract VaelcorReceivablesEscrowInvariantTest is VaelcorReceivablesEscrowTest {
             expectedProceeds = 855;
             expectedCapacity = 100;
         }
-        if (modelStage >= 4) expectedRepaymentRefund = 900;
-        if (modelStage >= 5) {
+        if (modelStage >= 5) expectedRepaymentRefund = 900;
+        if (modelStage >= 6) {
             expectedResidual = 100;
             expectedRepaymentRefund = 900;
         }
-        if (modelStage >= 6) expectedRepaymentRefund = 1900;
+        if (modelStage >= 7) expectedRepaymentRefund = 1900;
 
         assertEq(decrypt(escrow.fundedFace(), address(escrow), supplierKey), expectedFunded);
         assertEq(decrypt(escrow.financingProceeds(), address(escrow), supplierKey), expectedProceeds);
@@ -141,7 +153,7 @@ contract VaelcorReceivablesEscrowInvariantTest is VaelcorReceivablesEscrowTest {
         assertEq(decrypt(escrow.supplierResidual(), address(escrow), supplierKey), expectedResidual);
         assertEq(decrypt(escrow.repaymentRefund(), address(escrow), debtorKey), expectedRepaymentRefund);
         assertEq(escrow.pendingOfferCount(), 0);
-        if (modelStage >= 5) assertTrue(decrypt(escrow.settlementEligible(), address(escrow), debtorKey));
-        if (modelStage < 5) assertFalse(decrypt(escrow.settlementEligible(), address(escrow), debtorKey));
+        if (modelStage >= 6) assertTrue(decrypt(escrow.settlementEligible(), address(escrow), debtorKey));
+        if (modelStage < 6) assertFalse(decrypt(escrow.settlementEligible(), address(escrow), debtorKey));
     }
 }

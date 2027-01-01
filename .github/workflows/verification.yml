@@ -1,0 +1,48 @@
+name: Vaelcor verification
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  local-fhe-suite:
+    name: Pinned Foundry and Node verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24.18.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.0
+          cache: npm
+
+      - name: Install pinned dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run Node regression tests
+        run: npm test
+
+      - name: Verify source integrity and official Zama SDK
+        run: npm run check
+
+      - name: Build Solidity contracts
+        run: node_modules/@foundry-rs/forge-linux-amd64/bin/forge build --offline
+
+      - name: Check changed-source formatting
+        run: >-
+          node_modules/@foundry-rs/forge-linux-amd64/bin/forge fmt --check
+          contracts/VaelcorReceivablesEscrow.sol
+          contracts/test/VaelcorReceivablesEscrow.t.sol
+          contracts/test/VaelcorReceivablesEscrowInvariant.t.sol
+
+      - name: Run the complete Foundry suite
+        run: node_modules/@foundry-rs/forge-linux-amd64/bin/forge test --offline -vv
+
+      - name: Run the production dependency audit
+        run: npm audit --omit=dev --audit-level=high

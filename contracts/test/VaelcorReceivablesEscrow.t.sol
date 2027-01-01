@@ -101,6 +101,11 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
         token.confidentialTransferAndCall(address(target), x, proof, abi.encode(action));
     }
 
+    function closeFinancing() internal {
+        vm.prank(supplier);
+        escrow.closeFinancing();
+    }
+
     function prepareFor(VaelcorReceivablesEscrow target, address financier, uint64 face, uint64 price) internal {
         (externalEuint128 hi, bytes memory hp) = encryptUint128(777, address(target), financier);
         (externalEuint128 lo, bytes memory lp) = encryptUint128(888, address(target), financier);
@@ -155,6 +160,7 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
         vm.prank(financierB);
         escrow.withdrawFinancingRefund();
         assertEq(decrypt(escrow.financierRefund(financierB), address(escrow), bKey), 0);
+        closeFinancing();
         vm.prank(debtor);
         escrow.prepareRepayment();
         send(debtor, 1000, 2);
@@ -292,6 +298,7 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
         authenticateDebtor();
         prepare(financierA, 600, 570);
         send(financierA, 570, 1);
+        closeFinancing();
         vm.prank(debtor);
         escrow.prepareRepayment();
 
@@ -332,6 +339,7 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
         vm.expectRevert(VaelcorReceivablesEscrow.Phase.selector);
         escrow.prepareRepayment();
         send(financierA, 570, 1);
+        closeFinancing();
         vm.prank(debtor);
         escrow.prepareRepayment();
     }
@@ -340,6 +348,7 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
         authenticateDebtor();
         prepare(financierA, 600, 570);
         send(financierA, 570, 1);
+        closeFinancing();
         vm.prank(debtor);
         escrow.prepareRepayment();
 
@@ -370,5 +379,67 @@ contract VaelcorReceivablesEscrowTest is TestFhevm {
         assertEq(decrypt(invalid.fundedFace(), address(invalid), supplierKey), 0);
         assertEq(decrypt(invalid.remainingCapacityValue(), address(invalid), supplierKey), 0);
         assertEq(decrypt(invalid.financierRefund(financierA), address(invalid), aKey), 570);
+    }
+
+    function testRejectedFinancingCannotCloseBeforeValidRetry() public {
+        authenticateDebtor();
+        (externalEuint128 hi, bytes memory hp) = encryptUint128(999, address(escrow), financierA);
+        (externalEuint128 lo, bytes memory lp) = encryptUint128(888, address(escrow), financierA);
+        (externalEuint64 face, bytes memory fp) = encryptUint64(600, address(escrow), financierA);
+        (externalEuint64 price, bytes memory pp) = encryptUint64(570, address(escrow), financierA);
+        vm.prank(financierA);
+        escrow.prepareFinancing(hi, hp, lo, lp, face, fp, price, pp);
+        send(financierA, 570, 1);
+
+        vm.prank(debtor);
+        vm.expectRevert(VaelcorReceivablesEscrow.Phase.selector);
+        escrow.prepareRepayment();
+
+        vm.prank(financierA);
+        escrow.withdrawFinancingRefund();
+        prepare(financierA, 600, 570);
+        send(financierA, 570, 1);
+        closeFinancing();
+        vm.prank(debtor);
+        escrow.prepareRepayment();
+        send(debtor, 1000, 2);
+        assertTrue(decrypt(escrow.settlementEligible(), address(escrow), debtorKey));
+    }
+
+    function testSettlementCannotUnlockWithoutFundedClaim() public {
+        authenticateDebtor();
+        (externalEuint128 hi, bytes memory hp) = encryptUint128(999, address(escrow), financierA);
+        (externalEuint128 lo, bytes memory lp) = encryptUint128(888, address(escrow), financierA);
+        (externalEuint64 face, bytes memory fp) = encryptUint64(600, address(escrow), financierA);
+        (externalEuint64 price, bytes memory pp) = encryptUint64(570, address(escrow), financierA);
+        vm.prank(financierA);
+        escrow.prepareFinancing(hi, hp, lo, lp, face, fp, price, pp);
+        send(financierA, 570, 1);
+        closeFinancing();
+        vm.prank(debtor);
+        escrow.prepareRepayment();
+        send(debtor, 1000, 2);
+        assertFalse(decrypt(escrow.settlementEligible(), address(escrow), debtorKey));
+        assertEq(decrypt(escrow.repaymentRefund(), address(escrow), debtorKey), 1000);
+        assertEq(decrypt(escrow.supplierResidual(), address(escrow), supplierKey), 0);
+    }
+
+    function testFinancingCloseIsOneWayAndRejectsLateCallbacks() public {
+        authenticateDebtor();
+        prepare(financierA, 600, 570);
+        send(financierA, 570, 1);
+        closeFinancing();
+
+        (externalEuint128 hi, bytes memory hp) = encryptUint128(777, address(escrow), financierA);
+        (externalEuint128 lo, bytes memory lp) = encryptUint128(888, address(escrow), financierA);
+        (externalEuint64 face, bytes memory fp) = encryptUint64(300, address(escrow), financierA);
+        (externalEuint64 price, bytes memory pp) = encryptUint64(285, address(escrow), financierA);
+        vm.prank(financierA);
+        vm.expectRevert(VaelcorReceivablesEscrow.Unauthorized.selector);
+        escrow.prepareFinancing(hi, hp, lo, lp, face, fp, price, pp);
+
+        vm.prank(TOKEN);
+        vm.expectRevert(VaelcorReceivablesEscrow.Phase.selector);
+        escrow.onConfidentialTransferReceived(financierA, financierA, euint64.wrap(bytes32(0)), abi.encode(1));
     }
 }

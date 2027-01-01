@@ -50,6 +50,7 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
     bool public repaymentPrepared;
     bool public repaymentProcessed;
     bool public financingStarted;
+    bool public financingClosed;
     uint256 public pendingOfferCount;
     bool private entered;
 
@@ -147,7 +148,10 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         externalEuint64 price,
         bytes calldata priceProof
     ) external nonReentrant {
-        if (!registeredFinancier[msg.sender] || !enrolled || !debtorAuthenticationPrepared || repaymentPrepared) {
+        if (
+            !registeredFinancier[msg.sender] || !enrolled || !debtorAuthenticationPrepared || repaymentPrepared
+                || financingClosed
+        ) {
             revert Unauthorized();
         }
         Offer storage offer = offers[msg.sender];
@@ -163,9 +167,21 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
         FHE.allowThis(offer.identityMatched);
     }
 
+    /// @notice Supplier closes financing after all prepared offers have been resolved.
+    /// @dev This explicit lifecycle boundary prevents a rejected callback from making
+    /// repayment available before a valid financing claim has been reviewed.
+    function closeFinancing() external {
+        if (msg.sender != supplier || !enrolled || !financingStarted || financingClosed || pendingOfferCount != 0) {
+            revert Phase();
+        }
+        financingClosed = true;
+    }
+
     function prepareRepayment() external {
-        if (msg.sender != debtor || !enrolled || repaymentPrepared || !hasFinancingActivity() || pendingOfferCount != 0)
-        {
+        if (
+            msg.sender != debtor || !enrolled || repaymentPrepared || !financingClosed || !hasFinancingActivity()
+                || pendingOfferCount != 0
+        ) {
             revert Phase();
         }
         repaymentPrepared = true;
@@ -191,6 +207,7 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
 
     function _receiveFinancing(address financier, euint64 actual) private {
         if (!registeredFinancier[financier]) revert Unauthorized();
+        if (financingClosed) revert Phase();
         Offer storage offer = offers[financier];
         if (!offer.prepared || offer.processed) revert Replay();
         if (pendingOfferCount == 0) revert Replay();
@@ -230,9 +247,9 @@ contract VaelcorReceivablesEscrow is ZamaBscConfig {
     function _receiveRepayment(address from, euint64 actual) private {
         if (from != debtor || !repaymentPrepared) revert Replay();
         repaymentProcessed = true;
-        ebool exact = FHE.and(FHE.eq(actual, invoiceFace), debtorIdentityMatched);
-        ebool firstExactSettlement = FHE.and(FHE.not(settlementEligible), exact);
         euint64 zero = FHE.asEuint64(0);
+        ebool exact = FHE.and(FHE.eq(actual, invoiceFace), FHE.and(debtorIdentityMatched, FHE.ne(fundedFace, zero)));
+        ebool firstExactSettlement = FHE.and(FHE.not(settlementEligible), exact);
         repaymentRefund = FHE.add(repaymentRefund, FHE.select(firstExactSettlement, zero, actual));
         supplierResidual = FHE.select(firstExactSettlement, FHE.sub(invoiceFace, fundedFace), supplierResidual);
         settlementEligible = FHE.or(settlementEligible, exact);
